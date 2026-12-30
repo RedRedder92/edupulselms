@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Archive, Check, Copy, KeyRound, Plus, Upload, UserCheck, UserPlus, UserX } from 'lucide-react';
+import { Archive, Check, Copy, KeyRound, Plus, Trash2, Upload, UserCheck, UserPlus, UserX, X } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
+import { createEphemeralSupabaseClient, isSupabaseConfigured } from '../services/supabaseClient';
 import type { Profile, UserRole } from '../types/lms';
 import { uid } from '../utils/formatters';
 
@@ -26,6 +27,7 @@ export const OrgManager: React.FC = () => {
   // User creation & bulk CSV import
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('123456');
   const [newUserRole, setNewUserRole] = useState<UserRole>('student');
   const [bulkText, setBulkText] = useState('');
   const [bulkClassId, setBulkClassId] = useState(store.classes[0]?.id || '');
@@ -154,24 +156,53 @@ export const OrgManager: React.FC = () => {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserName.trim() || !newUserEmail.trim()) return;
+    const pwd = newUserPassword.trim() || '123456';
+    if (pwd.length < 6) {
+      return notify('Kata sandi minimal 6 karakter.');
+    }
+
+    const emailClean = newUserEmail.trim().toLowerCase();
+    let userId = uid('u');
+
+    if (isSupabaseConfigured) {
+      const tempClient = createEphemeralSupabaseClient();
+      if (tempClient) {
+        const { data, error } = await tempClient.auth.signUp({
+          email: emailClean,
+          password: pwd,
+          options: {
+            data: { full_name: newUserName.trim(), role: newUserRole },
+          },
+        });
+        if (error) {
+          return notify(`Gagal membuat akun di Supabase Auth: ${error.message}`);
+        }
+        if (data.user) {
+          userId = data.user.id;
+        }
+      }
+    }
+
     const item: Profile = {
-      id: uid('u'),
+      id: userId,
       full_name: newUserName.trim(),
-      email: newUserEmail.trim().toLowerCase(),
+      email: emailClean,
       role: newUserRole,
       is_active: true,
       theme_pref: 'light',
       notify_deadline: true,
-      password_demo: '123456',
+      password_demo: pwd,
       created_at: new Date().toISOString(),
     };
+    const { password_demo: _omit, ...supabasePayload } = item;
     await mutateStore('profiles', (prev) => [...prev, item], {
       operation: 'upsert',
-      payload: item as unknown as Record<string, unknown>,
+      payload: supabasePayload as unknown as Record<string, unknown>,
     });
     setNewUserName('');
     setNewUserEmail('');
-    notify(`Akun ${item.full_name} dibuat (sandi awal: 123456).`);
+    setNewUserPassword('123456');
+    notify(`Akun ${item.full_name} (${emailClean}) dibuat dengan password: "${pwd}"`);
   };
 
   const handleBulkImport = async () => {
@@ -230,6 +261,45 @@ export const OrgManager: React.FC = () => {
     notify(`Impor massal selesai: ${newProfiles.length} akun baru & ${newEnrollments.length} pendaftaran kelas.`);
   };
 
+  const handleDeleteClass = async (clsId: string, clsName: string) => {
+    if (!window.confirm(`Hapus kelas "${clsName}" beserta pemetaan mapel & pendaftaran siswanya?`)) return;
+    await mutateStore(
+      'classes',
+      (prev) => prev.filter((c) => c.id !== clsId),
+      { operation: 'delete', payload: { id: clsId } },
+      { action: 'DELETE_CLASS', entity_id: clsId, metadata: { class_name: clsName } }
+    );
+    await mutateStore('class_subjects', (prev) => prev.filter((cs) => cs.class_id !== clsId));
+    await mutateStore('class_enrollments', (prev) => prev.filter((en) => en.class_id !== clsId));
+    notify(`Kelas ${clsName} berhasil dihapus.`);
+  };
+
+  const handleDeleteClassSubject = async (csId: string, label: string) => {
+    if (!window.confirm(`Hapus mata pelajaran "${label}" dari kelas ini?`)) return;
+    await mutateStore(
+      'class_subjects',
+      (prev) => prev.filter((cs) => cs.id !== csId),
+      { operation: 'delete', payload: { id: csId } },
+      { action: 'DELETE_CLASS_SUBJECT', entity_id: csId, metadata: { label } }
+    );
+    notify(`Mapel ${label} dihapus dari kelas.`);
+  };
+
+  const handleDeleteUser = async (user: Profile) => {
+    if (user.id === currentUser.id) {
+      return notify('Tidak dapat menghapus akun Anda sendiri yang sedang aktif login.');
+    }
+    if (!window.confirm(`Hapus akun "${user.full_name}" (${user.email})?`)) return;
+    await mutateStore(
+      'profiles',
+      (prev) => prev.filter((p) => p.id !== user.id),
+      { operation: 'delete', payload: { id: user.id } },
+      { action: 'DELETE_USER', entity_id: user.id, metadata: { email: user.email } }
+    );
+    await mutateStore('class_enrollments', (prev) => prev.filter((en) => en.student_id !== user.id));
+    notify(`Akun ${user.full_name} berhasil dihapus.`);
+  };
+
   return (
     <div className="space-y-6">
       {feedback && (
@@ -276,24 +346,49 @@ export const OrgManager: React.FC = () => {
                       TA {ay?.name} {ay?.semester} • {enrolledCount} Siswa
                     </div>
                   </div>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(inviteUrl);
-                      notify(`Tautan undangan kelas ${cls.name} disalin!`);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-mono bg-white border border-slate-300 px-2.5 py-1 rounded-lg hover:bg-slate-100"
-                    title="Salin tautan undangan"
-                  >
-                    <Copy className="w-3 h-3" /> {cls.join_code}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText(inviteUrl);
+                        notify(`Tautan undangan kelas ${cls.name} disalin!`);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-mono bg-white border border-slate-300 px-2.5 py-1 rounded-lg hover:bg-slate-100"
+                      title="Salin tautan undangan"
+                    >
+                      <Copy className="w-3 h-3" /> {cls.join_code}
+                    </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => handleDeleteClass(cls.id, cls.name)}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                        title={`Hapus kelas ${cls.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {maps.map((m) => {
                     const sub = store.subjects.find((s) => s.id === m.subject_id);
                     const tch = store.profiles.find((p) => p.id === m.teacher_id);
+                    const label = `${sub?.name || 'Mapel'} (${tch?.full_name.split(',')[0] || '-'})`;
                     return (
-                      <span key={m.id} className="text-[11px] bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-md">
-                        {sub?.name} ({tch?.full_name.split(',')[0]})
+                      <span
+                        key={m.id}
+                        className="inline-flex items-center gap-1 text-[11px] bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-md"
+                      >
+                        <span>{label}</span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClassSubject(m.id, `${sub?.name || 'Mapel'} di ${cls.name}`)}
+                            className="text-rose-500 hover:text-rose-700"
+                            title="Hapus mapel dari kelas"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
                       </span>
                     );
                   })}
@@ -384,8 +479,9 @@ export const OrgManager: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-sm">Manajemen Akun Pengguna</h3>
                 <form onSubmit={handleCreateUser} className="flex flex-wrap gap-2">
-                  <input value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Nama lengkap" className="px-2.5 py-1 border rounded-lg text-xs" />
-                  <input value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="px-2.5 py-1 border rounded-lg text-xs" />
+                  <input value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Nama lengkap" className="px-2.5 py-1 border rounded-lg text-xs" required />
+                  <input type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="px-2.5 py-1 border rounded-lg text-xs" required />
+                  <input type="text" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Password (min 6)" className="w-32 px-2.5 py-1 border rounded-lg text-xs" minLength={6} required />
                   <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as UserRole)} className="px-2 py-1 border rounded-lg text-xs">
                     <option value="student">Siswa</option>
                     <option value="teacher">Guru</option>
@@ -432,6 +528,13 @@ export const OrgManager: React.FC = () => {
                             title="Reset Password"
                           >
                             <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteUser(u)}
+                            className="inline-flex items-center gap-1 text-rose-500 hover:text-rose-700"
+                            title="Hapus Akun"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </td>
                       </tr>
