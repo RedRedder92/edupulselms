@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+}
+
+/* Dark theme utility when .dark-theme is on root */
+.dark-theme {
+  background-color: #0f172a;
+  color: #f1f5f9;
+}
+
+.dark-theme .surface-card {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+.dark-theme .surface-muted {
+  background-color: #0f172a;
+  border-color: #334155;
+}
+
+/* Print-ready styles for Gradebook, Attendance & Journal reports */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .surface-card {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+}

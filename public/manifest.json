@@ -1,0 +1,17 @@
+{
+  "name": "EduPulse LMS — Sekolah Digital",
+  "short_name": "EduPulse",
+  "description": "Learning Management System modern, ringan, dan offline-first berbasis Supabase",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
