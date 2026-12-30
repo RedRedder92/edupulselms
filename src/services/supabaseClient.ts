@@ -16,6 +16,16 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     })
   : null;
 
+export function createEphemeralSupabaseClient(): SupabaseClient | null {
+  if (!isSupabaseConfigured) return null;
+  return createClient(supabaseUrl!, supabaseAnonKey!, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
 export const SCHOOL_CONFIG = {
   name: (import.meta.env.VITE_SCHOOL_NAME as string) || 'SMA Negeri 1 Nusantara',
   address: (import.meta.env.VITE_SCHOOL_ADDRESS as string) || 'Jl. Pendidikan No. 1, Jakarta',
