@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ClipboardList, Clock, FileUp, Plus, RotateCcw, Save, Send } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, FileUp, Pencil, Plus, RotateCcw, Save, Send, Trash2 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import type { Assignment, RubricCriterion, Submission, SubmissionStatus } from '../types/lms';
 import { formatDateTime, uid } from '../utils/formatters';
@@ -18,6 +18,7 @@ const STATUS_META: Record<SubmissionStatus, { label: string; cls: string }> = {
 export const AssignmentsModule: React.FC = () => {
   const { store, currentUser, mutateStore } = useLms();
   const [showCreate, setShowCreate] = useState(false);
+  const [editingAsgId, setEditingAsgId] = useState<string | null>(null);
   const [selectedAsgId, setSelectedAsgId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
 
@@ -63,29 +64,54 @@ export const AssignmentsModule: React.FC = () => {
     e.preventDefault();
     if (!title.trim() || !csId) return;
     const maxScore = rubricItems.reduce((acc, r) => acc + Number(r.max_points || 0), 0) || 100;
+    const existing = editingAsgId ? store.assignments.find((a) => a.id === editingAsgId) : undefined;
     const item: Assignment = {
-      id: uid('asg'),
+      id: existing?.id || uid('asg'),
       class_subject_id: csId,
-      teacher_id: currentUser.id,
+      teacher_id: existing?.teacher_id || currentUser.id,
       title: title.trim(),
       instructions: instructions.trim(),
-      publish_at: new Date().toISOString(),
+      publish_at: existing?.publish_at || new Date().toISOString(),
       due_at: new Date(dueAt).toISOString(),
       max_score: maxScore,
       allow_late: allowLate,
       rubric_json: rubricItems,
-      created_at: new Date().toISOString(),
+      created_at: existing?.created_at || new Date().toISOString(),
     };
     await mutateStore(
       'assignments',
-      (prev) => [item, ...prev],
+      (prev) => (existing ? prev.map((a) => (a.id === item.id ? item : a)) : [item, ...prev]),
       { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
-      { action: 'CREATE_ASSIGNMENT', entity_id: item.id, metadata: { title: item.title } }
+      { action: existing ? 'UPDATE_ASSIGNMENT' : 'CREATE_ASSIGNMENT', entity_id: item.id, metadata: { title: item.title } }
     );
     setTitle('');
     setInstructions('');
+    setEditingAsgId(null);
     setShowCreate(false);
-    notify('Tugas berhasil dipublikasikan.');
+    notify(existing ? 'Tugas berhasil diperbarui.' : 'Tugas berhasil dipublikasikan.');
+  };
+
+  const startEditAssignment = (asg: Assignment) => {
+    setEditingAsgId(asg.id);
+    setCsId(asg.class_subject_id);
+    setTitle(asg.title);
+    setInstructions(asg.instructions);
+    setDueAt(new Date(asg.due_at).toISOString().slice(0, 16));
+    setAllowLate(asg.allow_late);
+    setRubricItems(asg.rubric_json.length > 0 ? asg.rubric_json : [{ id: 'rc-1', name: 'Ketepatan', max_points: 100 }]);
+    setShowCreate(true);
+  };
+
+  const handleDeleteAssignment = async (asg: Assignment) => {
+    if (!window.confirm(`Hapus tugas "${asg.title}" beserta seluruh pengumpulan siswanya?`)) return;
+    await mutateStore(
+      'assignments',
+      (prev) => prev.filter((a) => a.id !== asg.id),
+      { operation: 'delete', payload: { id: asg.id } },
+      { action: 'DELETE_ASSIGNMENT', entity_id: asg.id, metadata: { title: asg.title } }
+    );
+    await mutateStore('submissions', (prev) => prev.filter((s) => s.assignment_id !== asg.id));
+    notify(`Tugas "${asg.title}" berhasil dihapus.`);
   };
 
   const openAssignment = (asg: Assignment) => {
@@ -296,6 +322,24 @@ export const AssignmentsModule: React.FC = () => {
                   >
                     {isOpen ? 'Tutup' : currentUser.role === 'student' ? 'Kerjakan / Detail' : 'Periksa & Nilai'}
                   </button>
+                  {canCreate && (
+                    <>
+                      <button
+                        onClick={() => startEditAssignment(asg)}
+                        className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
+                        title="Edit Tugas"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteAssignment(asg)}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                        title="Hapus Tugas"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
