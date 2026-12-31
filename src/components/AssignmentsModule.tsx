@@ -250,17 +250,24 @@ export const AssignmentsModule: React.FC = () => {
               </button>
             </div>
             <div className="grid sm:grid-cols-2 gap-2">
+              {rubricItems.length === 0 && (
+                <p className="text-[11px] text-slate-400 sm:col-span-2">
+                  Belum ada kriteria rubrik (skor maksimal otomatis 100).
+                </p>
+              )}
               {rubricItems.map((r, idx) => (
-                <div key={r.id} className="flex gap-2">
+                <div key={r.id} className="flex gap-2 items-center">
                   <input
                     value={r.name}
                     onChange={(e) =>
                       setRubricItems((prev) => prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)))
                     }
+                    placeholder="Nama kriteria"
                     className="flex-1 px-2.5 py-1.5 border rounded-lg text-xs"
                   />
                   <input
                     type="number"
+                    min={0}
                     value={r.max_points}
                     onChange={(e) =>
                       setRubricItems((prev) =>
@@ -269,6 +276,14 @@ export const AssignmentsModule: React.FC = () => {
                     }
                     className="w-20 px-2 py-1.5 border rounded-lg text-xs"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setRubricItems((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg shrink-0"
+                    title="Hapus Kriteria"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               ))}
             </div>
