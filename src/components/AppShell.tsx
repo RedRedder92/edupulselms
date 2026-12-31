@@ -202,11 +202,11 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
 
           <div className="flex items-center gap-2">
             {syncBadge}
-            {pendingSyncCount > 0 && isLiveSupabase && (
+            {isLiveSupabase && (
               <button
                 onClick={forceSync}
                 className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs"
-                title="Sinkronkan sekarang"
+                title="Sinkronkan data dari Supabase sekarang"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
