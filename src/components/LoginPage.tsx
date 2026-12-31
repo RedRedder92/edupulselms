@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { BookOpen, GraduationCap, Lock, Mail, ShieldCheck, Users } from 'lucide-react';
+import { Eye, EyeOff, GraduationCap, Lock, Mail } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import { SCHOOL_CONFIG } from '../services/supabaseClient';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithEmail, loginDemoRole, loginWithGoogle, isLiveSupabase } = useLms();
-  const [email, setEmail] = useState('budi.guru@sekolah.sch.id');
-  const [password, setPassword] = useState('guru123');
+  const { loginWithEmail, loginWithGoogle, isLiveSupabase } = useLms();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -42,45 +43,9 @@ export const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="mt-8 space-y-3">
-            <p className="text-xs uppercase tracking-wider text-teal-200 font-semibold">
-              Masuk Cepat Mode Demo (Tanpa Setup)
-            </p>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => loginDemoRole('admin')}
-                className="flex items-center gap-3 w-full bg-white/10 hover:bg-white/20 transition px-3.5 py-2.5 rounded-xl text-left text-sm"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-300 shrink-0" />
-                <div>
-                  <div className="font-semibold">Admin / Kepala Sekolah</div>
-                  <div className="text-xs text-teal-100">Dr. Hendra Wijaya (admin@sekolah.sch.id)</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => loginDemoRole('teacher')}
-                className="flex items-center gap-3 w-full bg-white/10 hover:bg-white/20 transition px-3.5 py-2.5 rounded-xl text-left text-sm"
-              >
-                <BookOpen className="w-4 h-4 text-emerald-300 shrink-0" />
-                <div>
-                  <div className="font-semibold">Guru Mata Pelajaran</div>
-                  <div className="text-xs text-teal-100">Budi Santoso, S.Pd (budi.guru@sekolah.sch.id)</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => loginDemoRole('student')}
-                className="flex items-center gap-3 w-full bg-white/10 hover:bg-white/20 transition px-3.5 py-2.5 rounded-xl text-left text-sm"
-              >
-                <Users className="w-4 h-4 text-sky-300 shrink-0" />
-                <div>
-                  <div className="font-semibold">Siswa (X-IPA-1)</div>
-                  <div className="text-xs text-teal-100">Ani Rahmawati (ani.siswa@sekolah.sch.id)</div>
-                </div>
-              </button>
-            </div>
+          <div className="mt-8 pt-6 border-t border-teal-600/60 text-xs text-teal-100/90 space-y-1">
+            <div className="font-semibold text-white">{SCHOOL_CONFIG.name}</div>
+            <div>{SCHOOL_CONFIG.address}</div>
           </div>
         </div>
 
@@ -95,7 +60,7 @@ export const LoginPage: React.FC = () => {
               {isLiveSupabase ? 'Terhubung ke Supabase Live' : 'Mode Demo Lokal (IndexedDB)'}
             </span>
             <h2 className="text-2xl font-bold text-slate-900">Masuk ke Akun Anda</h2>
-            <p className="text-sm text-slate-500 mt-1">Gunakan email sekolah atau pilih akun demo di samping.</p>
+            <p className="text-sm text-slate-500 mt-1">Masukkan email dan kata sandi akun sekolah Anda.</p>
           </div>
 
           {error && (
@@ -122,15 +87,23 @@ export const LoginPage: React.FC = () => {
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none"
-                  placeholder="••••••••"
+                  className="w-full pl-9 pr-10 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none"
+                  placeholder="Masukkan kata sandi"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-2.5 p-0.5 text-slate-400 hover:text-slate-700"
+                  title={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Demo password: admin123 / guru123 / siswa123</p>
             </div>
             <button
               type="submit"
