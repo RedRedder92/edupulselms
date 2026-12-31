@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, Download, Printer, Save } from 'lucide-react';
+import { CalendarClock, Download, Pencil, Printer, Save, Trash2 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import type { AttendanceRecord, AttendanceStatus, TeachingJournal } from '../types/lms';
 import { DAY_NAMES, downloadCsv, uid } from '../utils/formatters';
@@ -30,6 +30,7 @@ export const AttendanceJournalModule: React.FC = () => {
   const [obstacles, setObstacles] = useState('');
   const [followUp, setFollowUp] = useState('');
   const [teacherPresent, setTeacherPresent] = useState(true);
+  const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
 
   if (!currentUser) return null;
@@ -76,10 +77,11 @@ export const AttendanceJournalModule: React.FC = () => {
   const handleSaveJournal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || !summary.trim()) return;
+    const existing = editingJournalId ? store.teaching_journals.find((j) => j.id === editingJournalId) : undefined;
     const item: TeachingJournal = {
-      id: uid('jrn'),
+      id: existing?.id || uid('jrn'),
       class_subject_id: selectedCsId,
-      teacher_id: currentUser.id,
+      teacher_id: existing?.teacher_id || currentUser.id,
       session_date: sessionDate,
       period_number: Number(periodNumber) || 1,
       topic: topic.trim(),
@@ -87,19 +89,44 @@ export const AttendanceJournalModule: React.FC = () => {
       obstacles: obstacles.trim(),
       follow_up: followUp.trim(),
       teacher_present: teacherPresent,
-      created_at: new Date().toISOString(),
+      created_at: existing?.created_at || new Date().toISOString(),
     };
     await mutateStore(
       'teaching_journals',
-      (prev) => [item, ...prev],
+      (prev) => (existing ? prev.map((j) => (j.id === item.id ? item : j)) : [item, ...prev]),
       { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
-      { action: 'CREATE_JOURNAL', entity_id: item.id, metadata: { topic: item.topic } }
+      { action: existing ? 'UPDATE_JOURNAL' : 'CREATE_JOURNAL', entity_id: item.id, metadata: { topic: item.topic } }
     );
     setTopic('');
     setSummary('');
     setObstacles('');
     setFollowUp('');
-    notify('Jurnal mengajar berhasil disimpan.');
+    setEditingJournalId(null);
+    notify(existing ? 'Jurnal mengajar berhasil diperbarui.' : 'Jurnal mengajar berhasil disimpan.');
+  };
+
+  const startEditJournal = (j: TeachingJournal) => {
+    setEditingJournalId(j.id);
+    setSelectedCsId(j.class_subject_id);
+    setSessionDate(j.session_date);
+    setPeriodNumber(j.period_number);
+    setTopic(j.topic);
+    setSummary(j.activity_summary);
+    setObstacles(j.obstacles || '');
+    setFollowUp(j.follow_up || '');
+    setTeacherPresent(j.teacher_present);
+  };
+
+  const handleDeleteJournal = async (j: TeachingJournal) => {
+    if (!window.confirm(`Hapus jurnal mengajar "${j.topic}" (${j.session_date})?`)) return;
+    await mutateStore(
+      'teaching_journals',
+      (prev) => prev.filter((item) => item.id !== j.id),
+      { operation: 'delete', payload: { id: j.id } },
+      { action: 'DELETE_JOURNAL', entity_id: j.id, metadata: { topic: j.topic } }
+    );
+    if (editingJournalId === j.id) setEditingJournalId(null);
+    notify('Jurnal mengajar berhasil dihapus.');
   };
 
   const handleExportCsv = () => {
@@ -214,7 +241,24 @@ export const AttendanceJournalModule: React.FC = () => {
       {/* Teaching Journal */}
       {canEdit && (
         <form onSubmit={handleSaveJournal} className="no-print surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-          <h3 className="font-bold text-sm">Input Jurnal Mengajar Guru</h3>
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm">{editingJournalId ? 'Edit Jurnal Mengajar Guru' : 'Input Jurnal Mengajar Guru'}</h3>
+            {editingJournalId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingJournalId(null);
+                  setTopic('');
+                  setSummary('');
+                  setObstacles('');
+                  setFollowUp('');
+                }}
+                className="text-xs text-slate-500 hover:underline"
+              >
+                Batal Edit
+              </button>
+            )}
+          </div>
           <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Materi / Topik yang diajarkan" className="w-full px-3 py-2 border rounded-xl text-xs" required />
           <textarea rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Ringkasan kegiatan pembelajaran" className="w-full p-2.5 border rounded-xl text-xs" required />
           <div className="grid sm:grid-cols-2 gap-3">
@@ -226,7 +270,7 @@ export const AttendanceJournalModule: React.FC = () => {
             <span>Guru hadir & mengajar sesuai jadwal</span>
           </label>
           <button type="submit" className="inline-flex items-center gap-1.5 bg-teal-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">
-            <Save className="w-3.5 h-3.5" /> Simpan Jurnal Mengajar
+            <Save className="w-3.5 h-3.5" /> {editingJournalId ? 'Simpan Perubahan Jurnal' : 'Simpan Jurnal Mengajar'}
           </button>
         </form>
       )}
@@ -241,9 +285,31 @@ export const AttendanceJournalModule: React.FC = () => {
             const sub = store.subjects.find((s) => s.id === cs?.subject_id);
             return (
               <div key={j.id} className="surface-muted p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div className="flex justify-between font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
                   <span>{cls?.name} • {sub?.name} — {j.topic}</span>
-                  <span className="text-slate-500">{j.session_date} (Jam ke-{j.period_number})</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-500 font-normal">{j.session_date} (Jam ke-{j.period_number})</span>
+                    {canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEditJournal(j)}
+                          className="no-print p-1 text-slate-600 hover:bg-slate-200 rounded"
+                          title="Edit Jurnal"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteJournal(j)}
+                          className="no-print p-1 text-rose-500 hover:bg-rose-100 rounded"
+                          title="Hapus Jurnal"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 <p className="text-slate-700">{j.activity_summary}</p>
                 {j.obstacles && <p className="text-amber-700">Kendala: {j.obstacles}</p>}
