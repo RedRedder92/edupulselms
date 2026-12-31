@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Eye, Pencil, Play, Plus, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, Download, Eye, Pencil, Play, Plus, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import type { DifficultyLevel, QuestionItem, QuestionType, Quiz, QuizAttempt, QuizCategory } from '../types/lms';
 import { formatDateTime, uid } from '../utils/formatters';
@@ -175,32 +175,78 @@ export const QuizModule: React.FC = () => {
     notify('Soal berhasil dihapus dari Bank Soal.');
   };
 
-  const handleImportQuestionsCsv = async () => {
-    const lines = csvImport.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const handleDownloadQuestionTemplate = () => {
+    const sample = [
+      'Topik;Tipe(mcq/true_false/short_answer/essay);Pertanyaan;Opsi(pisahkan |);KunciJawaban;Poin;Kesulitan(Mudah/Sedang/Sulit)',
+      'Aljabar;mcq;Nilai $x$ dari $2x + 4 = 10$ adalah?;2|3|4|5;3;20;Mudah',
+      'Eksponen;true_false;Untuk $a \\neq 0$ berlaku $a^0 = 1$.;Benar|Salah;Benar;15;Mudah',
+      'Logaritma;short_answer;Hitung nilai $\\log_2(16)$;;4;25;Sedang',
+      'Persamaan;essay;Jelaskan langkah penyelesaian $3^{x-1} = 27$!;;x = 4;40;Sulit',
+    ].join('\n');
+    const blob = new Blob(['\uFEFF' + sample], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'template_bank_soal.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleUploadQuestionFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCsvImport(String(reader.result || ''));
+      notify(`File "${file.name}" dimuat. Klik "Impor Soal" untuk memproses.`);
+    };
+    reader.readAsText(file, 'UTF-8');
+    e.target.value = '';
+  };
+
+  const handleImportQuestionsCsv = async (rawInput?: string) => {
+    const source = rawInput ?? csvImport;
+    const lines = source.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const created: QuestionItem[] = [];
     for (const line of lines) {
-      // Format: Topik;Tipe(mcq/true_false/short_answer/essay);Pertanyaan;Opsi1|Opsi2;Jawaban;Poin
-      const cols = line.split(';').map((c) => c.trim());
+      // Skip header row if present
+      if (line.toLowerCase().startsWith('topik;') || line.toLowerCase().startsWith('topik\t')) continue;
+      // Format: Topik;Tipe(mcq/true_false/short_answer/essay);Pertanyaan;Opsi1|Opsi2;Jawaban;Poin;Kesulitan(opsional)
+      const cols = (line.includes(';') ? line.split(';') : line.split('\t')).map((c) => c.trim());
       if (cols.length < 5) continue;
-      const [topic, typeRaw, prompt, optsRaw, ans, ptsRaw] = cols;
+      const [topic, typeRaw, prompt, optsRaw, ans, ptsRaw, diffRaw] = cols;
       const qt = (['mcq', 'true_false', 'short_answer', 'essay'].includes(typeRaw) ? typeRaw : 'mcq') as QuestionType;
+      const diff = (['Mudah', 'Sedang', 'Sulit'].includes(diffRaw || '') ? diffRaw : 'Sedang') as DifficultyLevel;
+      const opts =
+        optsRaw
+          ? optsRaw.split('|').map((s) => s.trim()).filter(Boolean)
+          : qt === 'true_false'
+          ? ['Benar', 'Salah']
+          : [];
       created.push({
         id: uid('q'),
         subject_id: qSubId,
         teacher_id: currentUser.id,
         topic: topic || 'Impor',
-        difficulty: 'Sedang',
+        difficulty: diff,
         q_type: qt,
         prompt,
-        options_json: optsRaw ? optsRaw.split('|').map((s) => s.trim()) : [],
+        options_json: opts,
         correct_answer: ans,
         points: Number(ptsRaw) || 10,
       });
     }
     if (created.length > 0) {
-      await mutateStore('question_bank', (prev) => [...created, ...prev]);
+      for (const qItem of created) {
+        await mutateStore('question_bank', (prev) => [qItem, ...prev], {
+          operation: 'upsert',
+          payload: qItem as unknown as Record<string, unknown>,
+        });
+      }
       setCsvImport('');
       notify(`${created.length} soal berhasil diimpor ke Bank Soal.`);
+    } else {
+      notify('Tidak ada baris soal valid yang terbaca. Pastikan pemisah menggunakan titik koma (;).');
     }
   };
 
@@ -521,17 +567,42 @@ export const QuizModule: React.FC = () => {
           </form>
 
           <div className="space-y-4">
-            <div className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-              <h3 className="font-bold text-sm flex items-center gap-1.5"><Upload className="w-4 h-4 text-teal-600" /> Impor Soal dari Google Forms / Spreadsheet (CSV)</h3>
-              <p className="text-[11px] text-slate-500">Format: <code>Topik;Tipe;Pertanyaan;Opsi1|Opsi2;Jawaban;Poin</code></p>
+            <div className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-sm flex items-center gap-1.5">
+                  <Upload className="w-4 h-4 text-teal-600" /> Impor Massal Soal (Template CSV / Copy-Paste)
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleDownloadQuestionTemplate}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg hover:bg-teal-100"
+                >
+                  <Download className="w-3.5 h-3.5" /> Unduh Template CSV
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Format: <code>Topik;Tipe;Pertanyaan;Opsi1|Opsi2;Jawaban;Poin;Kesulitan</code>
+              </p>
               <textarea
-                rows={3}
+                rows={4}
                 value={csvImport}
                 onChange={(e) => setCsvImport(e.target.value)}
-                placeholder={'Aljabar;mcq;Nilai $2x=10$ adalah?;3|4|5|6;5;20'}
+                placeholder={'Aljabar;mcq;Nilai $2x=10$ adalah?;3|4|5|6;5;20;Mudah'}
                 className="w-full p-2.5 border rounded-xl text-xs font-mono"
               />
-              <button onClick={handleImportQuestionsCsv} className="bg-slate-800 text-white px-4 py-1.5 rounded-xl text-xs font-semibold">Impor Soal</button>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-teal-600" /> Pilih File CSV/TXT
+                  <input type="file" accept=".csv,.txt" className="hidden" onChange={handleUploadQuestionFile} />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleImportQuestionsCsv()}
+                  className="bg-slate-800 hover:bg-slate-900 text-white px-4 py-1.5 rounded-xl text-xs font-semibold"
+                >
+                  Impor Soal
+                </button>
+              </div>
             </div>
 
             <div className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-2 max-h-80 overflow-y-auto">
