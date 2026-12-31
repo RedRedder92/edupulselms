@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   ActivityLog,
   LmsStoreData,
@@ -46,6 +46,7 @@ const SESSION_USER_KEY = 'edupulse_current_user_id';
 
 export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [store, setStore] = useState<LmsStoreData | null>(null);
+  const storeRef = useRef<LmsStoreData | null>(null);
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -100,6 +101,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (async () => {
       const local = await loadLocalStore();
       if (!mounted) return;
+      storeRef.current = local;
       setStore(local);
       await refreshQueueCount();
 
@@ -135,9 +137,10 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const mutateStore = useCallback<LmsContextValue['mutateStore']>(
     async (table, updater, syncRecord, audit) => {
-      if (!store) return;
-      const updatedTable = updater(store[table]);
-      const nextLogs = [...store.activity_logs];
+      const currentStore = storeRef.current;
+      if (!currentStore) return;
+      const updatedTable = updater(currentStore[table]);
+      const nextLogs = [...currentStore.activity_logs];
 
       if (audit) {
         const logEntry: ActivityLog = {
@@ -154,11 +157,12 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const nextStore: LmsStoreData = {
-        ...store,
+        ...currentStore,
         [table]: updatedTable,
         activity_logs: nextLogs.slice(0, 300),
       };
 
+      storeRef.current = nextStore;
       setStore(nextStore);
       await saveLocalStore(nextStore);
 
@@ -197,7 +201,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await refreshQueueCount();
       }
     },
-    [store, currentUser, refreshQueueCount]
+    [currentUser, refreshQueueCount]
   );
 
   const loginWithEmail = async (email: string, password: string) => {
@@ -328,6 +332,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetDemoData = async () => {
     const fresh = await resetLocalStore();
+    storeRef.current = fresh;
     setStore(fresh);
     setPendingSyncCount(0);
     if (currentUser) {
