@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Calendar, Megaphone, Pin, Plus } from 'lucide-react';
+import { Calendar, Megaphone, Pencil, Pin, Plus, Trash2 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
+import type { Announcement } from '../types/lms';
 import { formatDateTime, uid } from '../utils/formatters';
 
 export const CommunityModule: React.FC = () => {
   const { store, currentUser, mutateStore } = useLms();
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [classId, setClassId] = useState<string>('all');
@@ -13,25 +15,53 @@ export const CommunityModule: React.FC = () => {
   if (!currentUser) return null;
   const canPost = currentUser.role === 'admin' || currentUser.role === 'teacher';
 
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setBody('');
+    setClassId('all');
+    setIsPinned(false);
+  };
+
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) return;
-    const item = {
-      id: uid('ann'),
-      author_id: currentUser.id,
+    const existing = editingId ? store.announcements.find((a) => a.id === editingId) : undefined;
+    const item: Announcement = {
+      id: existing?.id || uid('ann'),
+      author_id: existing?.author_id || currentUser.id,
       class_id: classId === 'all' ? null : classId,
       title: title.trim(),
       body: body.trim(),
       is_pinned: isPinned,
-      created_at: new Date().toISOString(),
+      created_at: existing?.created_at || new Date().toISOString(),
     };
-    await mutateStore('announcements', (prev) => [item, ...prev], {
-      operation: 'upsert',
-      payload: item as unknown as Record<string, unknown>,
-    });
-    setTitle('');
-    setBody('');
-    setIsPinned(false);
+    await mutateStore(
+      'announcements',
+      (prev) => (existing ? prev.map((a) => (a.id === item.id ? item : a)) : [item, ...prev]),
+      { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
+      { action: existing ? 'UPDATE_ANNOUNCEMENT' : 'CREATE_ANNOUNCEMENT', entity_id: item.id, metadata: { title: item.title } }
+    );
+    resetForm();
+  };
+
+  const startEdit = (ann: Announcement) => {
+    setEditingId(ann.id);
+    setTitle(ann.title);
+    setBody(ann.body);
+    setClassId(ann.class_id || 'all');
+    setIsPinned(ann.is_pinned);
+  };
+
+  const handleDelete = async (ann: Announcement) => {
+    if (!window.confirm(`Hapus pengumuman "${ann.title}"?`)) return;
+    await mutateStore(
+      'announcements',
+      (prev) => prev.filter((a) => a.id !== ann.id),
+      { operation: 'delete', payload: { id: ann.id } },
+      { action: 'DELETE_ANNOUNCEMENT', entity_id: ann.id, metadata: { title: ann.title } }
+    );
+    if (editingId === ann.id) resetForm();
   };
 
   // Combine upcoming assignment deadlines & quiz windows into Academic Calendar Agenda
@@ -57,9 +87,16 @@ export const CommunityModule: React.FC = () => {
       <div className="lg:col-span-2 space-y-4">
         {canPost && (
           <form onSubmit={handlePost} className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-            <h3 className="font-bold text-sm flex items-center gap-1.5">
-              <Plus className="w-4 h-4 text-teal-600" /> Buat Pengumuman
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-teal-600" /> {editingId ? 'Edit Pengumuman' : 'Buat Pengumuman'}
+              </h3>
+              {editingId && (
+                <button type="button" onClick={resetForm} className="text-xs text-slate-500 hover:underline">
+                  Batal Edit
+                </button>
+              )}
+            </div>
             <div className="grid sm:grid-cols-3 gap-2">
               <input
                 value={title}
@@ -89,7 +126,7 @@ export const CommunityModule: React.FC = () => {
                 <span>Sematkan di Beranda (Pinned)</span>
               </label>
               <button type="submit" className="bg-teal-600 text-white px-4 py-1.5 rounded-xl text-xs font-semibold">
-                Terbitkan
+                {editingId ? 'Simpan Perubahan' : 'Terbitkan'}
               </button>
             </div>
           </form>
@@ -106,11 +143,33 @@ export const CommunityModule: React.FC = () => {
                     <Megaphone className="w-3.5 h-3.5" />
                     {cls ? `Kelas ${cls.name}` : 'Pengumuman Sekolah'}
                   </span>
-                  {ann.is_pinned && (
-                    <span className="inline-flex items-center gap-1 text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">
-                      <Pin className="w-3 h-3" /> Disematkan
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {ann.is_pinned && (
+                      <span className="inline-flex items-center gap-1 text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">
+                        <Pin className="w-3 h-3" /> Disematkan
+                      </span>
+                    )}
+                    {canPost && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEdit(ann)}
+                          className="p-1 text-slate-600 hover:bg-slate-100 rounded-lg"
+                          title="Edit Pengumuman"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(ann)}
+                          className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg"
+                          title="Hapus Pengumuman"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 <h4 className="font-bold text-base">{ann.title}</h4>
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{ann.body}</p>
