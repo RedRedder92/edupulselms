@@ -470,6 +470,22 @@ create policy "activity_logs_admin_read" on public.activity_logs for select to a
 );
 create policy "activity_logs_insert" on public.activity_logs for insert to authenticated with check (true);
 
+-- 19. CALENDAR_EVENTS (Kalender Pendidikan)
+create table if not exists public.calendar_events (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  event_date timestamptz not null,
+  category text not null default 'Kegiatan' check (category in ('Libur', 'Ujian', 'Kegiatan', 'Rapat', 'Lainnya')),
+  description text,
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.calendar_events enable row level security;
+create policy "calendar_events_read" on public.calendar_events for select to authenticated using (true);
+create policy "calendar_events_write" on public.calendar_events for all to authenticated using (
+  public.current_user_role() in ('admin', 'teacher')
+);
+
 -- Explicit schema & table privileges for Supabase API roles
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
