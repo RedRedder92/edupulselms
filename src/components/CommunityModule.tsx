@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Calendar, Megaphone, Pencil, Pin, Plus, Trash2 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
-import type { Announcement } from '../types/lms';
+import type { Announcement, CalendarCategory, CalendarEvent } from '../types/lms';
 import { formatDateTime, uid } from '../utils/formatters';
 
 export const CommunityModule: React.FC = () => {
@@ -11,6 +11,14 @@ export const CommunityModule: React.FC = () => {
   const [body, setBody] = useState('');
   const [classId, setClassId] = useState<string>('all');
   const [isPinned, setIsPinned] = useState(false);
+
+  // Calendar Event states
+  const [showCalForm, setShowCalForm] = useState(false);
+  const [editingCalId, setEditingCalId] = useState<string | null>(null);
+  const [calTitle, setCalTitle] = useState('');
+  const [calDate, setCalDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [calCategory, setCalCategory] = useState<CalendarCategory>('Kegiatan');
+  const [calDesc, setCalDesc] = useState('');
 
   if (!currentUser) return null;
   const canPost = currentUser.role === 'admin' || currentUser.role === 'teacher';
@@ -64,21 +72,96 @@ export const CommunityModule: React.FC = () => {
     if (editingId === ann.id) resetForm();
   };
 
-  // Combine upcoming assignment deadlines & quiz windows into Academic Calendar Agenda
+  const resetCalForm = () => {
+    setEditingCalId(null);
+    setCalTitle('');
+    setCalDate(new Date().toISOString().slice(0, 16));
+    setCalCategory('Kegiatan');
+    setCalDesc('');
+    setShowCalForm(false);
+  };
+
+  const handleSaveCalendarEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!calTitle.trim()) return;
+    const calList = store.calendar_events || [];
+    const existing = editingCalId ? calList.find((c) => c.id === editingCalId) : undefined;
+    const item: CalendarEvent = {
+      id: existing?.id || uid('cal'),
+      title: calTitle.trim(),
+      event_date: new Date(calDate).toISOString(),
+      category: calCategory,
+      description: calDesc.trim(),
+      author_id: existing?.author_id || currentUser.id,
+      created_at: existing?.created_at || new Date().toISOString(),
+    };
+    await mutateStore(
+      'calendar_events',
+      (prev) => {
+        const list = prev || [];
+        return existing ? list.map((c) => (c.id === item.id ? item : c)) : [...list, item];
+      },
+      { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
+      { action: existing ? 'UPDATE_CALENDAR_EVENT' : 'CREATE_CALENDAR_EVENT', entity_id: item.id, metadata: { title: item.title } }
+    );
+    resetCalForm();
+  };
+
+  const startEditCalendarEvent = (ev: CalendarEvent) => {
+    setEditingCalId(ev.id);
+    setCalTitle(ev.title);
+    setCalDate(new Date(ev.event_date).toISOString().slice(0, 16));
+    setCalCategory(ev.category);
+    setCalDesc(ev.description || '');
+    setShowCalForm(true);
+  };
+
+  const handleDeleteCalendarEvent = async (ev: CalendarEvent) => {
+    if (!window.confirm(`Hapus agenda "${ev.title}" dari Kalender Pendidikan?`)) return;
+    await mutateStore(
+      'calendar_events',
+      (prev) => (prev || []).filter((c) => c.id !== ev.id),
+      { operation: 'delete', payload: { id: ev.id } },
+      { action: 'DELETE_CALENDAR_EVENT', entity_id: ev.id, metadata: { title: ev.title } }
+    );
+    if (editingCalId === ev.id) resetCalForm();
+  };
+
+  const calEvents = store.calendar_events || [];
+
+  // Combine manual calendar events + assignment deadlines + quiz windows
   const agendaItems = [
+    ...calEvents.map((ev) => ({
+      id: ev.id,
+      type: ev.category,
+      title: ev.title,
+      description: ev.description,
+      date: ev.event_date,
+      badge:
+        ev.category === 'Libur'
+          ? 'bg-rose-100 text-rose-800'
+          : ev.category === 'Ujian'
+          ? 'bg-purple-100 text-purple-800'
+          : 'bg-teal-100 text-teal-800',
+      editableEvent: ev as CalendarEvent | undefined,
+    })),
     ...store.assignments.map((a) => ({
-      id: a.id,
+      id: `asg-${a.id}`,
       type: 'Tenggat Tugas',
       title: a.title,
+      description: undefined,
       date: a.due_at,
       badge: 'bg-amber-100 text-amber-800',
+      editableEvent: undefined as CalendarEvent | undefined,
     })),
     ...store.quizzes.map((q) => ({
-      id: q.id,
+      id: `qz-${q.id}`,
       type: `Ulangan (${q.category})`,
       title: q.title,
+      description: undefined,
       date: q.close_at,
       badge: 'bg-indigo-100 text-indigo-800',
+      editableEvent: undefined as CalendarEvent | undefined,
     })),
   ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
@@ -184,16 +267,93 @@ export const CommunityModule: React.FC = () => {
 
       {/* Academic Calendar Agenda */}
       <div className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit">
-        <h3 className="font-bold text-sm flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-teal-600" /> Kalender Akademik & Tenggat
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-bold text-sm flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-teal-600" /> Kalender Pendidikan & Tenggat
+          </h3>
+          {canPost && (
+            <button
+              type="button"
+              onClick={() => (showCalForm ? resetCalForm() : setShowCalForm(true))}
+              className="text-xs font-semibold text-teal-700 hover:underline"
+            >
+              {showCalForm ? 'Tutup' : '+ Agenda'}
+            </button>
+          )}
+        </div>
+
+        {showCalForm && canPost && (
+          <form onSubmit={handleSaveCalendarEvent} className="surface-muted p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="text-xs font-bold">{editingCalId ? 'Edit Agenda Kalender' : 'Tambah Agenda Kalender'}</div>
+            <input
+              value={calTitle}
+              onChange={(e) => setCalTitle(e.target.value)}
+              placeholder="Judul kegiatan / libur"
+              className="w-full px-2.5 py-1.5 border rounded-lg text-xs bg-white"
+              required
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="datetime-local"
+                value={calDate}
+                onChange={(e) => setCalDate(e.target.value)}
+                className="px-2 py-1.5 border rounded-lg text-xs bg-white"
+                required
+              />
+              <select
+                value={calCategory}
+                onChange={(e) => setCalCategory(e.target.value as CalendarCategory)}
+                className="px-2 py-1.5 border rounded-lg text-xs bg-white"
+              >
+                <option value="Kegiatan">Kegiatan</option>
+                <option value="Ujian">Ujian</option>
+                <option value="Libur">Libur</option>
+                <option value="Rapat">Rapat</option>
+                <option value="Lainnya">Lainnya</option>
+              </select>
+            </div>
+            <input
+              value={calDesc}
+              onChange={(e) => setCalDesc(e.target.value)}
+              placeholder="Keterangan singkat (opsional)"
+              className="w-full px-2.5 py-1.5 border rounded-lg text-xs bg-white"
+            />
+            <button type="submit" className="w-full bg-teal-600 text-white py-1.5 rounded-lg text-xs font-semibold">
+              {editingCalId ? 'Simpan Perubahan Agenda' : 'Simpan Agenda'}
+            </button>
+          </form>
+        )}
+
         <div className="space-y-2.5">
           {agendaItems.map((ag) => (
             <div key={ag.id} className="surface-muted p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.badge}`}>
-                {ag.type}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.badge}`}>
+                  {ag.type}
+                </span>
+                {canPost && ag.editableEvent && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => startEditCalendarEvent(ag.editableEvent!)}
+                      className="p-1 text-slate-600 hover:bg-slate-200 rounded"
+                      title="Edit Agenda"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCalendarEvent(ag.editableEvent!)}
+                      className="p-1 text-rose-500 hover:bg-rose-100 rounded"
+                      title="Hapus Agenda"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="font-semibold text-xs">{ag.title}</div>
+              {ag.description && <div className="text-[11px] text-slate-600">{ag.description}</div>}
               <div className="text-[11px] text-slate-500">{formatDateTime(ag.date)}</div>
             </div>
           ))}
