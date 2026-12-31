@@ -31,6 +31,7 @@ export const OrgManager: React.FC = () => {
   const [newUserRole, setNewUserRole] = useState<UserRole>('student');
   const [bulkText, setBulkText] = useState('');
   const [bulkClassId, setBulkClassId] = useState(store.classes[0]?.id || '');
+  const [bulkDefaultPassword, setBulkDefaultPassword] = useState('siswa123');
 
   if (!currentUser) return null;
   const isAdmin = currentUser.role === 'admin';
@@ -110,6 +111,18 @@ export const OrgManager: React.FC = () => {
     setSubCode('');
     setSubName('');
     notify(`Mata pelajaran ${item.name} ditambahkan.`);
+  };
+
+  const handleDeleteSubject = async (subId: string, subNameToDelete: string) => {
+    if (!window.confirm(`Hapus mata pelajaran "${subNameToDelete}" beserta pemetaannya di semua kelas?`)) return;
+    await mutateStore(
+      'subjects',
+      (prev) => prev.filter((s) => s.id !== subId),
+      { operation: 'delete', payload: { id: subId } },
+      { action: 'DELETE_SUBJECT', entity_id: subId, metadata: { subject_name: subNameToDelete } }
+    );
+    await mutateStore('class_subjects', (prev) => prev.filter((cs) => cs.subject_id !== subId));
+    notify(`Mata pelajaran ${subNameToDelete} berhasil dihapus.`);
   };
 
   const handleMapTeacher = async (e: React.FormEvent) => {
@@ -212,53 +225,109 @@ export const OrgManager: React.FC = () => {
       .filter(Boolean);
     if (lines.length === 0) return;
 
+    const fallbackPwd = bulkDefaultPassword.trim() || 'siswa123';
+    if (fallbackPwd.length < 6) {
+      return notify('Password default minimal 6 karakter.');
+    }
+
     const newProfiles: Profile[] = [];
     const newEnrollments: typeof store.class_enrollments = [];
+    const authErrors: string[] = [];
 
     for (const line of lines) {
       const cols = line.split(/[,;\t]/).map((c) => c.trim());
       if (cols.length < 2) continue;
-      const [fullName, email, nis] = cols;
+      const [fullName, email, nis, rowPassword] = cols;
       if (!email.includes('@')) continue;
-      let existing = store.profiles.find((p) => p.email.toLowerCase() === email.toLowerCase());
+
+      const emailClean = email.toLowerCase();
+      const pwd = (rowPassword && rowPassword.length >= 6 ? rowPassword : fallbackPwd);
+
+      let existing = store.profiles.find((p) => p.email.toLowerCase() === emailClean);
       if (!existing) {
+        let userId = uid('u');
+        if (isSupabaseConfigured) {
+          const tempClient = createEphemeralSupabaseClient();
+          if (tempClient) {
+            const { data, error } = await tempClient.auth.signUp({
+              email: emailClean,
+              password: pwd,
+              options: { data: { full_name: fullName, role: 'student' } },
+            });
+            if (error) {
+              authErrors.push(`${emailClean}: ${error.message}`);
+              continue;
+            }
+            if (data.user) userId = data.user.id;
+          }
+        }
+
         existing = {
-          id: uid('u'),
+          id: userId,
           full_name: fullName,
-          email: email.toLowerCase(),
+          email: emailClean,
           role: 'student',
           nip_nis: nis || '',
           is_active: true,
           theme_pref: 'light',
           notify_deadline: true,
-          password_demo: 'siswa123',
+          password_demo: pwd,
           created_at: new Date().toISOString(),
         };
         newProfiles.push(existing);
       }
+
       if (bulkClassId) {
-        newEnrollments.push({
-          id: uid('enr'),
-          class_id: bulkClassId,
-          student_id: existing.id,
-          enrolled_at: new Date().toISOString(),
-        });
+        const alreadyEnrolled = store.class_enrollments.some(
+          (en) => en.class_id === bulkClassId && en.student_id === existing!.id
+        );
+        if (!alreadyEnrolled) {
+          newEnrollments.push({
+            id: uid('enr'),
+            class_id: bulkClassId,
+            student_id: existing.id,
+            enrolled_at: new Date().toISOString(),
+          });
+        }
       }
     }
 
-    if (newProfiles.length > 0) {
-      await mutateStore('profiles', (prev) => [...prev, ...newProfiles]);
+    for (const p of newProfiles) {
+      const { password_demo: _omit, ...supabasePayload } = p;
+      await mutateStore('profiles', (prev) => [...prev, p], {
+        operation: 'upsert',
+        payload: supabasePayload as unknown as Record<string, unknown>,
+      });
+    }
+    for (const enr of newEnrollments) {
+      await mutateStore('class_enrollments', (prev) => [...prev, enr], {
+        operation: 'upsert',
+        payload: enr as unknown as Record<string, unknown>,
+      });
     }
     if (newEnrollments.length > 0) {
       await mutateStore(
-        'class_enrollments',
-        (prev) => [...prev, ...newEnrollments],
-        undefined,
-        { action: 'BULK_IMPORT_STUDENTS', metadata: { count: newEnrollments.length } }
+        'activity_logs',
+        (logs) => [
+          {
+            id: uid('log'),
+            actor_id: currentUser.id,
+            actor_name: currentUser.full_name,
+            action: 'BULK_IMPORT_STUDENTS',
+            entity_type: 'class_enrollments',
+            metadata: { count: newEnrollments.length },
+            created_at: new Date().toISOString(),
+          },
+          ...logs,
+        ]
       );
     }
+
     setBulkText('');
-    notify(`Impor massal selesai: ${newProfiles.length} akun baru & ${newEnrollments.length} pendaftaran kelas.`);
+    const errNote = authErrors.length > 0 ? ` (${authErrors.length} gagal: ${authErrors[0]})` : '';
+    notify(
+      `Impor massal selesai: ${newProfiles.length} akun baru (password default: "${fallbackPwd}") & ${newEnrollments.length} pendaftaran kelas.${errNote}`
+    );
   };
 
   const handleDeleteClass = async (clsId: string, clsName: string) => {
@@ -470,6 +539,24 @@ export const OrgManager: React.FC = () => {
                 </select>
                 <button type="submit" className="bg-indigo-600 text-white px-2 py-1.5 rounded-lg text-xs font-semibold">Petakan</button>
               </form>
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-500 mb-1.5">Daftar Mata Pelajaran ({store.subjects.length})</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {store.subjects.map((s) => (
+                    <span key={s.id} className="inline-flex items-center gap-1.5 text-[11px] bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200">
+                      <span>{s.code} • {s.name} (KKM {s.kkm})</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSubject(s.id, s.name)}
+                        className="text-rose-500 hover:text-rose-700"
+                        title={`Hapus mapel ${s.name}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -548,15 +635,27 @@ export const OrgManager: React.FC = () => {
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <Upload className="w-4 h-4 text-teal-600" /> Impor Massal Siswa (CSV / Copy-Paste)
               </h3>
-              <p className="text-[11px] text-slate-500">Format per baris: <code>Nama Lengkap, email@sekolah.sch.id, NIS</code></p>
-              <select value={bulkClassId} onChange={(e) => setBulkClassId(e.target.value)} className="w-full px-3 py-1.5 border rounded-lg text-xs">
-                {store.classes.map((c) => <option key={c.id} value={c.id}>Masukkan ke Kelas: {c.name}</option>)}
-              </select>
+              <p className="text-[11px] text-slate-500">
+                Format per baris: <code>Nama Lengkap, email@sekolah.sch.id, NIS, Password (opsional)</code>
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={bulkClassId} onChange={(e) => setBulkClassId(e.target.value)} className="px-2.5 py-1.5 border rounded-lg text-xs">
+                  {store.classes.map((c) => <option key={c.id} value={c.id}>Kelas: {c.name}</option>)}
+                </select>
+                <input
+                  type="text"
+                  value={bulkDefaultPassword}
+                  onChange={(e) => setBulkDefaultPassword(e.target.value)}
+                  placeholder="Password default"
+                  title="Password default jika kolom ke-4 kosong"
+                  className="px-2.5 py-1.5 border rounded-lg text-xs"
+                />
+              </div>
               <textarea
                 rows={5}
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'Budi Junior, budi.jr@sekolah.sch.id, 20261010\nSinta Dewi, sinta@sekolah.sch.id, 20261011'}
+                placeholder={'Budi Junior, budi.jr@sekolah.sch.id, 20261010, rahasia123\nSinta Dewi, sinta@sekolah.sch.id, 20261011'}
                 className="w-full p-2.5 border rounded-xl text-xs font-mono"
               />
               <button
