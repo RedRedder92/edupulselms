@@ -58,28 +58,72 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingSyncCount(q.length);
   }, []);
 
+  const pullFromSupabase = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase || !navigator.onLine) return;
+    const base = storeRef.current;
+    if (!base) return;
+    const tables: (keyof LmsStoreData)[] = [
+      'profiles',
+      'academic_years',
+      'classes',
+      'subjects',
+      'class_subjects',
+      'class_enrollments',
+      'materials',
+      'assignments',
+      'submissions',
+      'question_bank',
+      'quizzes',
+      'quiz_attempts',
+      'schedules',
+      'attendance',
+      'teaching_journals',
+      'announcements',
+      'calendar_events',
+      'discussions',
+      'activity_logs',
+    ];
+    setIsSyncing(true);
+    try {
+      const results = await Promise.all(tables.map((t) => supabase!.from(t).select('*')));
+      const nextStore: LmsStoreData = { ...base };
+      tables.forEach((t, idx) => {
+        const res = results[idx];
+        if (!res.error && Array.isArray(res.data)) {
+          (nextStore as unknown as Record<string, unknown[]>)[t] = res.data;
+        }
+      });
+      storeRef.current = nextStore;
+      setStore(nextStore);
+      await saveLocalStore(nextStore);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
   const flushSyncQueue = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase || !navigator.onLine) return;
     const queue = await getSyncQueue();
-    if (queue.length === 0) return;
-
-    setIsSyncing(true);
-    try {
-      for (const item of queue) {
-        if (item.operation === 'upsert') {
-          const { error } = await supabase.from(item.table).upsert(item.payload);
-          if (!error) await removeSyncItem(item.id);
-        } else {
-          const id = item.payload.id as string;
-          const { error } = await supabase.from(item.table).delete().eq('id', id);
-          if (!error) await removeSyncItem(item.id);
+    if (queue.length > 0) {
+      setIsSyncing(true);
+      try {
+        for (const item of queue) {
+          if (item.operation === 'upsert') {
+            const { error } = await supabase.from(item.table).upsert(item.payload);
+            if (!error) await removeSyncItem(item.id);
+          } else {
+            const id = item.payload.id as string;
+            const { error } = await supabase.from(item.table).delete().eq('id', id);
+            if (!error) await removeSyncItem(item.id);
+          }
         }
+      } finally {
+        setIsSyncing(false);
+        await refreshQueueCount();
       }
-    } finally {
-      setIsSyncing(false);
-      await refreshQueueCount();
     }
-  }, [refreshQueueCount]);
+    await pullFromSupabase();
+  }, [refreshQueueCount, pullFromSupabase]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -109,9 +153,10 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const { data: sessionData } = await supabase.auth.getSession();
         const uidAuth = sessionData.session?.user?.id;
         if (uidAuth) {
-          const { data: prof } = await supabase.from('profiles').select('*').eq('id', uidAuth).single();
+          const { data: prof } = await supabase.from('profiles').select('*').eq('id', uidAuth).maybeSingle();
           if (prof && prof.is_active) {
             setCurrentUser(prof as Profile);
+            await pullFromSupabase();
           }
         }
       } else {
@@ -126,7 +171,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       mounted = false;
     };
-  }, [refreshQueueCount]);
+  }, [refreshQueueCount, pullFromSupabase]);
 
   // Apply theme preference to documentElement
   useEffect(() => {
@@ -241,6 +286,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { ok: false, error: 'Akun Anda sedang dinonaktifkan oleh Admin.' };
         }
         setCurrentUser(prof as Profile);
+        await pullFromSupabase();
         return { ok: true };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Gagal menghubungi Supabase.';
