@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Eye, Play, Plus, RotateCcw, ShieldCheck, Upload } from 'lucide-react';
+import { CheckCircle2, Eye, Pencil, Play, Plus, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import type { DifficultyLevel, QuestionItem, QuestionType, Quiz, QuizAttempt, QuizCategory } from '../types/lms';
 import { formatDateTime, uid } from '../utils/formatters';
@@ -22,9 +22,11 @@ export const QuizModule: React.FC = () => {
   const [qAnswer, setQAnswer] = useState('Opsi A');
   const [qPoints, setQPoints] = useState(20);
   const [csvImport, setCsvImport] = useState('');
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
   // Quiz Builder form
   const [showQuizForm, setShowQuizForm] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
   const [quizCsId, setQuizCsId] = useState(store.class_subjects[0]?.id || '');
   const [quizTitle, setQuizTitle] = useState('');
   const [quizCat, setQuizCat] = useState<QuizCategory>('UH');
@@ -124,10 +126,11 @@ export const QuizModule: React.FC = () => {
         : qType === 'true_false'
         ? ['Benar', 'Salah']
         : [];
+    const existingQ = editingQuestionId ? store.question_bank.find((q) => q.id === editingQuestionId) : undefined;
     const item: QuestionItem = {
-      id: uid('q'),
+      id: existingQ?.id || uid('q'),
       subject_id: qSubId,
-      teacher_id: currentUser.id,
+      teacher_id: existingQ?.teacher_id || currentUser.id,
       topic: qTopic.trim() || 'Umum',
       difficulty: qDiff,
       q_type: qType,
@@ -136,12 +139,40 @@ export const QuizModule: React.FC = () => {
       correct_answer: qAnswer.trim(),
       points: Number(qPoints) || 10,
     };
-    await mutateStore('question_bank', (prev) => [item, ...prev], {
-      operation: 'upsert',
-      payload: item as unknown as Record<string, unknown>,
-    });
+    await mutateStore(
+      'question_bank',
+      (prev) => (existingQ ? prev.map((q) => (q.id === item.id ? item : q)) : [item, ...prev]),
+      { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
+      { action: existingQ ? 'UPDATE_QUESTION' : 'CREATE_QUESTION', entity_id: item.id }
+    );
     setQPrompt('');
-    notify('Soal berhasil ditambahkan ke Bank Soal.');
+    setEditingQuestionId(null);
+    notify(existingQ ? 'Soal berhasil diperbarui.' : 'Soal berhasil ditambahkan ke Bank Soal.');
+  };
+
+  const startEditQuestion = (q: QuestionItem) => {
+    setEditingQuestionId(q.id);
+    setQSubId(q.subject_id);
+    setQTopic(q.topic);
+    setQDiff(q.difficulty);
+    setQType(q.q_type);
+    setQPrompt(q.prompt);
+    setQOptions(q.options_json.join(' | '));
+    setQAnswer(q.correct_answer);
+    setQPoints(q.points);
+  };
+
+  const handleDeleteQuestion = async (q: QuestionItem) => {
+    if (!window.confirm('Hapus soal ini dari Bank Soal?')) return;
+    await mutateStore(
+      'question_bank',
+      (prev) => prev.filter((item) => item.id !== q.id),
+      { operation: 'delete', payload: { id: q.id } },
+      { action: 'DELETE_QUESTION', entity_id: q.id }
+    );
+    setSelectedQIds((prev) => prev.filter((id) => id !== q.id));
+    if (editingQuestionId === q.id) setEditingQuestionId(null);
+    notify('Soal berhasil dihapus dari Bank Soal.');
   };
 
   const handleImportQuestionsCsv = async () => {
@@ -176,31 +207,60 @@ export const QuizModule: React.FC = () => {
   const handleCreateQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quizTitle.trim() || selectedQIds.length === 0) return;
+    const existingQz = editingQuizId ? store.quizzes.find((q) => q.id === editingQuizId) : undefined;
     const item: Quiz = {
-      id: uid('quiz'),
+      id: existingQz?.id || uid('quiz'),
       class_subject_id: quizCsId,
-      teacher_id: currentUser.id,
+      teacher_id: existingQz?.teacher_id || currentUser.id,
       title: quizTitle.trim(),
       category: quizCat,
-      open_at: new Date().toISOString(),
-      close_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+      open_at: existingQz?.open_at || new Date().toISOString(),
+      close_at: existingQz?.close_at || new Date(Date.now() + 7 * 86400_000).toISOString(),
       duration_minutes: Number(quizDuration) || 30,
-      max_attempts: 1,
-      shuffle_questions: true,
-      shuffle_options: false,
+      max_attempts: existingQz?.max_attempts || 1,
+      shuffle_questions: existingQz?.shuffle_questions ?? true,
+      shuffle_options: existingQz?.shuffle_options ?? false,
       require_fullscreen: quizFullscreen,
       disable_copy_paste: quizNoCopy,
       hold_grades: quizHoldGrades,
       question_ids: selectedQIds,
-      created_at: new Date().toISOString(),
+      created_at: existingQz?.created_at || new Date().toISOString(),
     };
-    await mutateStore('quizzes', (prev) => [item, ...prev], {
-      operation: 'upsert',
-      payload: item as unknown as Record<string, unknown>,
-    });
+    await mutateStore(
+      'quizzes',
+      (prev) => (existingQz ? prev.map((q) => (q.id === item.id ? item : q)) : [item, ...prev]),
+      { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
+      { action: existingQz ? 'UPDATE_QUIZ' : 'CREATE_QUIZ', entity_id: item.id, metadata: { title: item.title } }
+    );
     setQuizTitle('');
+    setEditingQuizId(null);
     setShowQuizForm(false);
-    notify('Ulangan/Kuis baru berhasil dibuat.');
+    notify(existingQz ? 'Ulangan/Kuis berhasil diperbarui.' : 'Ulangan/Kuis baru berhasil dibuat.');
+  };
+
+  const startEditQuiz = (qz: Quiz) => {
+    setEditingQuizId(qz.id);
+    setQuizCsId(qz.class_subject_id);
+    setQuizTitle(qz.title);
+    setQuizCat(qz.category);
+    setQuizDuration(qz.duration_minutes);
+    setQuizFullscreen(qz.require_fullscreen);
+    setQuizNoCopy(qz.disable_copy_paste);
+    setQuizHoldGrades(qz.hold_grades);
+    setSelectedQIds(qz.question_ids);
+    setShowQuizForm(true);
+  };
+
+  const handleDeleteQuiz = async (qz: Quiz) => {
+    if (!window.confirm(`Hapus ulangan "${qz.title}" beserta seluruh riwayat pengerjaan siswanya?`)) return;
+    await mutateStore(
+      'quizzes',
+      (prev) => prev.filter((q) => q.id !== qz.id),
+      { operation: 'delete', payload: { id: qz.id } },
+      { action: 'DELETE_QUIZ', entity_id: qz.id, metadata: { title: qz.title } }
+    );
+    await mutateStore('quiz_attempts', (prev) => prev.filter((a) => a.quiz_id !== qz.id));
+    notify(`Ulangan "${qz.title}" berhasil dihapus.`);
   };
 
   const handleResetAttempt = async (att: QuizAttempt) => {
@@ -373,6 +433,24 @@ export const QuizModule: React.FC = () => {
                       {latest?.status === 'in_progress' || latest?.status === 'flagged' ? 'Lanjutkan Ujian' : 'Mulai Ujian'}
                     </button>
                   )}
+                  {isTeacherOrAdmin && (
+                    <>
+                      <button
+                        onClick={() => startEditQuiz(qz)}
+                        className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
+                        title="Edit Ulangan"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteQuiz(qz)}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                        title="Hapus Ulangan"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -384,7 +462,21 @@ export const QuizModule: React.FC = () => {
       {subTab === 'bank' && isTeacherOrAdmin && (
         <div className="grid lg:grid-cols-2 gap-6">
           <form onSubmit={handleCreateQuestion} className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-            <h3 className="font-bold text-sm">Buat Soal Baru + Pratinjau KaTeX</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm">{editingQuestionId ? 'Edit Soal + Pratinjau KaTeX' : 'Buat Soal Baru + Pratinjau KaTeX'}</h3>
+              {editingQuestionId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingQuestionId(null);
+                    setQPrompt('');
+                  }}
+                  className="text-xs text-slate-500 hover:underline"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-3 gap-2">
               <select value={qSubId} onChange={(e) => setQSubId(e.target.value)} className="px-2 py-1.5 border rounded-lg text-xs">
                 {store.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -423,7 +515,9 @@ export const QuizModule: React.FC = () => {
               <input value={qOptions} onChange={(e) => setQOptions(e.target.value)} placeholder="Pisahkan opsi dengan tanda |" className="w-full px-3 py-1.5 border rounded-lg text-xs" />
             )}
             <input value={qAnswer} onChange={(e) => setQAnswer(e.target.value)} placeholder="Kunci jawaban" className="w-full px-3 py-1.5 border rounded-lg text-xs" />
-            <button type="submit" className="w-full bg-teal-600 text-white py-2 rounded-xl text-xs font-semibold">Simpan ke Bank Soal</button>
+            <button type="submit" className="w-full bg-teal-600 text-white py-2 rounded-xl text-xs font-semibold">
+              {editingQuestionId ? 'Simpan Perubahan Soal' : 'Simpan ke Bank Soal'}
+            </button>
           </form>
 
           <div className="space-y-4">
@@ -444,9 +538,26 @@ export const QuizModule: React.FC = () => {
               <h4 className="font-bold text-xs uppercase text-slate-500">Daftar Bank Soal ({store.question_bank.length})</h4>
               {store.question_bank.map((q) => (
                 <div key={q.id} className="p-2.5 rounded-xl bg-slate-50 border text-xs space-y-1">
-                  <div className="flex justify-between font-semibold text-teal-700">
-                    <span>{q.topic} • {q.difficulty}</span>
-                    <span>{q.points} poin</span>
+                  <div className="flex items-center justify-between font-semibold text-teal-700">
+                    <span>{q.topic} • {q.difficulty} ({q.points} poin)</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditQuestion(q)}
+                        className="p-1 text-slate-600 hover:bg-slate-200 rounded"
+                        title="Edit Soal"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteQuestion(q)}
+                        className="p-1 text-rose-500 hover:bg-rose-100 rounded"
+                        title="Hapus Soal"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div><MathText text={q.prompt} /></div>
                 </div>
