@@ -8,10 +8,15 @@ import { isSupabaseConfigured, SCHOOL_CONFIG, supabase } from '../services/supab
 
 export const MaterialsModule: React.FC = () => {
   const { store, currentUser, mutateStore } = useLms();
+  const [selectedGrade, setSelectedGrade] = useState<string>('all');
   const [selectedCsId, setSelectedCsId] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
+  const [msg, setMsg] = useState('');
 
+  const [publishMode, setPublishMode] = useState<'single' | 'grade'>('single');
   const [csId, setCsId] = useState(store.class_subjects[0]?.id || '');
+  const [targetGrade, setTargetGrade] = useState(store.classes[0]?.grade_level || '10');
+  const [targetSubjectId, setTargetSubjectId] = useState(store.subjects[0]?.id || 'all');
   const [topic, setTopic] = useState('');
   const [title, setTitle] = useState('');
   const [contentHtml, setContentHtml] = useState('');
@@ -28,30 +33,59 @@ export const MaterialsModule: React.FC = () => {
     return myClassIds.includes(cs.class_id);
   });
   const accessibleIds = new Set(accessibleCs.map((c) => c.id));
+  const gradeLevels = Array.from(new Set(store.classes.map((c) => c.grade_level))).sort();
 
-  const materials = store.materials.filter(
-    (m) => accessibleIds.has(m.class_subject_id) && (selectedCsId === 'all' || m.class_subject_id === selectedCsId)
-  );
+  const materials = store.materials.filter((m) => {
+    if (!accessibleIds.has(m.class_subject_id)) return false;
+    if (selectedCsId !== 'all' && m.class_subject_id !== selectedCsId) return false;
+    if (selectedGrade !== 'all') {
+      const cs = store.class_subjects.find((c) => c.id === m.class_subject_id);
+      const cls = store.classes.find((c) => c.id === cs?.class_id);
+      if (cls?.grade_level !== selectedGrade) return false;
+    }
+    return true;
+  });
+
+  const gradeTargetCsList = accessibleCs.filter((cs) => {
+    const cls = store.classes.find((c) => c.id === cs.class_id);
+    if (cls?.grade_level !== targetGrade) return false;
+    if (targetSubjectId !== 'all' && cs.subject_id !== targetSubjectId) return false;
+    return true;
+  });
 
   const canCreate = currentUser.role === 'admin' || currentUser.role === 'teacher';
 
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!csId || !title.trim()) return;
+    if (!title.trim()) return;
 
-    const id = uid('mat');
+    const targetCsIds =
+      publishMode === 'grade'
+        ? gradeTargetCsList.map((c) => c.id)
+        : csId
+        ? [csId]
+        : [];
+
+    if (targetCsIds.length === 0) {
+      setMsg('Tidak ada kelas & mata pelajaran yang cocok untuk jenjang tersebut.');
+      setTimeout(() => setMsg(''), 3500);
+      return;
+    }
+
     let storagePath: string | undefined;
     let attachmentName: string | undefined;
     let attachmentDataUrl: string | undefined;
 
     if (fileObj) {
       attachmentName = fileObj.name;
-      const cs = store.class_subjects.find((c) => c.id === csId);
-      const cls = store.classes.find((c) => c.id === cs?.class_id);
-      const sub = store.subjects.find((s) => s.id === cs?.subject_id);
+      const firstCs = store.class_subjects.find((c) => c.id === targetCsIds[0]);
+      const cls = store.classes.find((c) => c.id === firstCs?.class_id);
+      const sub = store.subjects.find((s) => s.id === firstCs?.subject_id);
       const ay = store.academic_years.find((a) => a.id === cls?.academic_year_id);
-      const folder = `${(ay?.name || '2026-2027').replace('/', '-')}_${ay?.semester || 'Ganjil'}/${cls?.name || 'Kelas'}/${sub?.name || 'Mapel'}/Materi`;
-      storagePath = `${folder}/${id}_${fileObj.name}`;
+      const folder = `${(ay?.name || '2026-2027').replace('/', '-')}_${ay?.semester || 'Ganjil'}/${
+        publishMode === 'grade' ? `Jenjang_${targetGrade}` : cls?.name || 'Kelas'
+      }/${sub?.name || 'Mapel'}/Materi`;
+      storagePath = `${folder}/${uid('mat')}_${fileObj.name}`;
 
       if (isSupabaseConfigured && supabase && navigator.onLine) {
         await supabase.storage.from(SCHOOL_CONFIG.storageBucket).upload(storagePath, fileObj, { upsert: true });
@@ -64,28 +98,31 @@ export const MaterialsModule: React.FC = () => {
       }
     }
 
-    const item = {
-      id,
-      class_subject_id: csId,
-      teacher_id: currentUser.id,
-      topic: topic.trim() || 'Umum',
-      title: title.trim(),
-      content_html: contentHtml.trim(),
-      embed_url: embedUrl.trim() ? normalizeGoogleEmbedUrl(embedUrl) : undefined,
-      storage_path: storagePath,
-      attachment_name: attachmentName,
-      attachment_data_url: attachmentDataUrl,
-      is_published: true,
-      created_at: new Date().toISOString(),
-    };
+    for (const targetId of targetCsIds) {
+      const id = uid('mat');
+      const item = {
+        id,
+        class_subject_id: targetId,
+        teacher_id: currentUser.id,
+        topic: topic.trim() || 'Umum',
+        title: title.trim(),
+        content_html: contentHtml.trim(),
+        embed_url: embedUrl.trim() ? normalizeGoogleEmbedUrl(embedUrl) : undefined,
+        storage_path: storagePath,
+        attachment_name: attachmentName,
+        attachment_data_url: attachmentDataUrl,
+        is_published: true,
+        created_at: new Date().toISOString(),
+      };
 
-    const { attachment_data_url: _omit, ...supabasePayload } = item;
-    await mutateStore(
-      'materials',
-      (prev) => [item, ...prev],
-      { operation: 'upsert', payload: supabasePayload as unknown as Record<string, unknown> },
-      { action: 'CREATE_MATERIAL', entity_id: id, metadata: { title: item.title } }
-    );
+      const { attachment_data_url: _omit, ...supabasePayload } = item;
+      await mutateStore(
+        'materials',
+        (prev) => [item, ...prev],
+        { operation: 'upsert', payload: supabasePayload as unknown as Record<string, unknown> },
+        { action: 'CREATE_MATERIAL', entity_id: id, metadata: { title: item.title, mode: publishMode, grade: targetGrade } }
+      );
+    }
 
     setTopic('');
     setTitle('');
@@ -93,6 +130,8 @@ export const MaterialsModule: React.FC = () => {
     setEmbedUrl('');
     setFileObj(null);
     setShowForm(false);
+    setMsg(`Materi berhasil dipublikasikan ke ${targetCsIds.length} kelas.`);
+    setTimeout(() => setMsg(''), 3500);
   };
 
   const handleDelete = async (id: string) => {
@@ -106,24 +145,39 @@ export const MaterialsModule: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {msg && <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-sm font-medium">{msg}</div>}
+
       {/* Filter & Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <select
-          value={selectedCsId}
-          onChange={(e) => setSelectedCsId(e.target.value)}
-          className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
-        >
-          <option value="all">Semua Kelas & Mata Pelajaran</option>
-          {accessibleCs.map((cs) => {
-            const cls = store.classes.find((c) => c.id === cs.class_id);
-            const sub = store.subjects.find((s) => s.id === cs.subject_id);
-            return (
-              <option key={cs.id} value={cs.id}>
-                {cls?.name} — {sub?.name}
-              </option>
-            );
-          })}
-        </select>
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={selectedGrade}
+            onChange={(e) => setSelectedGrade(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+          >
+            <option value="all">Semua Jenjang</option>
+            {gradeLevels.map((g) => (
+              <option key={g} value={g}>Jenjang / Tingkat {g}</option>
+            ))}
+          </select>
+
+          <select
+            value={selectedCsId}
+            onChange={(e) => setSelectedCsId(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+          >
+            <option value="all">Semua Kelas & Mata Pelajaran</option>
+            {accessibleCs.map((cs) => {
+              const cls = store.classes.find((c) => c.id === cs.class_id);
+              const sub = store.subjects.find((s) => s.id === cs.subject_id);
+              return (
+                <option key={cs.id} value={cs.id}>
+                  {cls?.name} — {sub?.name}
+                </option>
+              );
+            })}
+          </select>
+        </div>
 
         {canCreate && (
           <button
@@ -138,18 +192,58 @@ export const MaterialsModule: React.FC = () => {
       {/* Create Form */}
       {showForm && canCreate && (
         <form onSubmit={handleCreateMaterial} className="surface-card bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <h3 className="font-bold text-sm">Unggah Materi Baru (Teks / Embed Slides / File Storage)</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-sm">Unggah Materi Baru (Teks / Embed Slides / File Storage)</h3>
+            <div className="flex rounded-xl border border-slate-200 overflow-hidden text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setPublishMode('single')}
+                className={`px-3 py-1.5 ${publishMode === 'single' ? 'bg-teal-600 text-white' : 'bg-white text-slate-600'}`}
+              >
+                Per Kelas
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublishMode('grade')}
+                className={`px-3 py-1.5 ${publishMode === 'grade' ? 'bg-teal-600 text-white' : 'bg-white text-slate-600'}`}
+              >
+                Per Jenjang (Semua Kelas)
+              </button>
+            </div>
+          </div>
+
           <div className="grid md:grid-cols-3 gap-3">
-            <select value={csId} onChange={(e) => setCsId(e.target.value)} className="px-3 py-2 border rounded-xl text-sm">
-              {accessibleCs.map((cs) => {
-                const cls = store.classes.find((c) => c.id === cs.class_id);
-                const sub = store.subjects.find((s) => s.id === cs.subject_id);
-                return <option key={cs.id} value={cs.id}>{cls?.name} — {sub?.name}</option>;
-              })}
-            </select>
+            {publishMode === 'single' ? (
+              <select value={csId} onChange={(e) => setCsId(e.target.value)} className="px-3 py-2 border rounded-xl text-sm">
+                {accessibleCs.map((cs) => {
+                  const cls = store.classes.find((c) => c.id === cs.class_id);
+                  const sub = store.subjects.find((s) => s.id === cs.subject_id);
+                  return <option key={cs.id} value={cs.id}>{cls?.name} — {sub?.name}</option>;
+                })}
+              </select>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <select value={targetGrade} onChange={(e) => setTargetGrade(e.target.value)} className="px-2.5 py-2 border rounded-xl text-xs">
+                  {gradeLevels.map((g) => (
+                    <option key={g} value={g}>Jenjang {g}</option>
+                  ))}
+                </select>
+                <select value={targetSubjectId} onChange={(e) => setTargetSubjectId(e.target.value)} className="px-2.5 py-2 border rounded-xl text-xs">
+                  <option value="all">Semua Mapel</option>
+                  {store.subjects.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Bab / Topik (mis. Bab 2: Trigonometri)" className="px-3 py-2 border rounded-xl text-sm" required />
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Judul Materi" className="px-3 py-2 border rounded-xl text-sm" required />
           </div>
+          {publishMode === 'grade' && (
+            <div className="text-xs text-teal-700 bg-teal-50 border border-teal-200 px-3 py-2 rounded-xl">
+              Materi akan otomatis dipublikasikan ke <strong>{gradeTargetCsList.length} kelas/mapel</strong> di Jenjang {targetGrade}.
+            </div>
+          )}
           <textarea
             rows={3}
             value={contentHtml}
