@@ -156,7 +156,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { data: prof } = await supabase.from('profiles').select('*').eq('id', uidAuth).maybeSingle();
           if (prof && prof.is_active) {
             setCurrentUser(prof as Profile);
-            await pullFromSupabase();
+            await flushSyncQueue();
           }
         }
       } else {
@@ -171,7 +171,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       mounted = false;
     };
-  }, [refreshQueueCount, pullFromSupabase]);
+  }, [refreshQueueCount, flushSyncQueue]);
 
   // Apply theme preference to documentElement
   useEffect(() => {

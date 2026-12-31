@@ -167,13 +167,14 @@ export const AssignmentsModule: React.FC = () => {
       updated_at: new Date().toISOString(),
     };
 
+    const { file_data_url: _omit, ...supabasePayload } = submission;
     await mutateStore(
       'submissions',
       (prev) => {
         const idx = prev.findIndex((s) => s.id === submission.id);
         return idx >= 0 ? prev.map((s) => (s.id === submission.id ? submission : s)) : [...prev, submission];
       },
-      { operation: 'upsert', payload: submission as unknown as Record<string, unknown> },
+      { operation: 'upsert', payload: supabasePayload as unknown as Record<string, unknown> },
       { action: asDraft ? 'SAVE_ASSIGNMENT_DRAFT' : 'SUBMIT_ASSIGNMENT', entity_id: submission.id }
     );
     notify(asDraft ? 'Draf tugas tersimpan secara lokal & siap disinkronkan.' : 'Tugas berhasil dikirim!');

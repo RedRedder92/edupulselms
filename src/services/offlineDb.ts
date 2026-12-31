@@ -1,12 +1,35 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { LmsStoreData, SyncQueueItem } from '../types/lms';
 import { INITIAL_SEED_DATA } from './seedData';
+import { isSupabaseConfigured } from './supabaseClient';
 
 const DB_NAME = 'edupulse-lms-db';
 const DB_VERSION = 1;
 const STORE_SNAPSHOT = 'snapshot';
 const STORE_QUEUE = 'sync_queue';
-const SNAPSHOT_KEY = 'lms_state_v1';
+const SNAPSHOT_KEY = isSupabaseConfigured ? 'lms_state_live_v1' : 'lms_state_demo_v1';
+
+export const EMPTY_STORE: LmsStoreData = {
+  profiles: [],
+  academic_years: [],
+  classes: [],
+  subjects: [],
+  class_subjects: [],
+  class_enrollments: [],
+  materials: [],
+  assignments: [],
+  submissions: [],
+  question_bank: [],
+  quizzes: [],
+  quiz_attempts: [],
+  schedules: [],
+  attendance: [],
+  teaching_journals: [],
+  announcements: [],
+  calendar_events: [],
+  discussions: [],
+  activity_logs: [],
+};
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -27,14 +50,15 @@ function getDb() {
 }
 
 export async function loadLocalStore(): Promise<LmsStoreData> {
+  const fallback = isSupabaseConfigured ? EMPTY_STORE : INITIAL_SEED_DATA;
   try {
     const db = await getDb();
     const saved = await db.get(STORE_SNAPSHOT, SNAPSHOT_KEY);
-    if (saved) return saved as LmsStoreData;
-    await db.put(STORE_SNAPSHOT, INITIAL_SEED_DATA, SNAPSHOT_KEY);
-    return structuredClone(INITIAL_SEED_DATA);
+    if (saved) return { ...structuredClone(fallback), ...(saved as Partial<LmsStoreData>) } as LmsStoreData;
+    await db.put(STORE_SNAPSHOT, fallback, SNAPSHOT_KEY);
+    return structuredClone(fallback);
   } catch {
-    return structuredClone(INITIAL_SEED_DATA);
+    return structuredClone(fallback);
   }
 }
 
@@ -44,7 +68,7 @@ export async function saveLocalStore(data: LmsStoreData): Promise<void> {
 }
 
 export async function resetLocalStore(): Promise<LmsStoreData> {
-  const fresh = structuredClone(INITIAL_SEED_DATA);
+  const fresh = structuredClone(isSupabaseConfigured ? EMPTY_STORE : INITIAL_SEED_DATA);
   await saveLocalStore(fresh);
   const db = await getDb();
   await db.clear(STORE_QUEUE);

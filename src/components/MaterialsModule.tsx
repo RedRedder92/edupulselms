@@ -79,10 +79,11 @@ export const MaterialsModule: React.FC = () => {
       created_at: new Date().toISOString(),
     };
 
+    const { attachment_data_url: _omit, ...supabasePayload } = item;
     await mutateStore(
       'materials',
       (prev) => [item, ...prev],
-      { operation: 'upsert', payload: item as unknown as Record<string, unknown> },
+      { operation: 'upsert', payload: supabasePayload as unknown as Record<string, unknown> },
       { action: 'CREATE_MATERIAL', entity_id: id, metadata: { title: item.title } }
     );
 

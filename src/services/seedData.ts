@@ -436,6 +436,26 @@ export const INITIAL_SEED_DATA: LmsStoreData = {
       created_at: iso(-16),
     },
   ],
+  calendar_events: [
+    {
+      id: 'cal-1',
+      title: 'Penilaian Tengah Semester (PTS) Ganjil',
+      event_date: iso(120),
+      category: 'Ujian',
+      description: 'Pelaksanaan PTS untuk seluruh kelas X, XI, dan XII.',
+      author_id: 'u-admin-1',
+      created_at: iso(-24),
+    },
+    {
+      id: 'cal-2',
+      title: 'Rapat Evaluasi Pembelajaran Guru',
+      event_date: iso(168),
+      category: 'Rapat',
+      description: 'Ruang Guru pukul 13.00 WIB.',
+      author_id: 'u-admin-1',
+      created_at: iso(-12),
+    },
+  ],
   activity_logs: [
     {
       id: 'log-1',

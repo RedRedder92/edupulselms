@@ -246,6 +246,18 @@ export interface DiscussionPost {
   created_at: string;
 }
 
+export type CalendarCategory = 'Libur' | 'Ujian' | 'Kegiatan' | 'Rapat' | 'Lainnya';
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  event_date: string;
+  category: CalendarCategory;
+  description?: string;
+  author_id: string;
+  created_at: string;
+}
+
 export interface ActivityLog {
   id: string;
   actor_id?: string;
@@ -282,6 +294,7 @@ export interface LmsStoreData {
   attendance: AttendanceRecord[];
   teaching_journals: TeachingJournal[];
   announcements: Announcement[];
+  calendar_events: CalendarEvent[];
   discussions: DiscussionPost[];
   activity_logs: ActivityLog[];
 }
